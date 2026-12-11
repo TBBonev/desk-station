@@ -1,0 +1,41 @@
+name: Update weather
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13,43 * * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Fetch Munich weather
+        run: |
+          mkdir -p site
+          cp index.html site/
+          python3 - <<'PY'
+          import json, time, urllib.request, urllib.parse
+          params = dict(latitude=48.137, longitude=11.575, timezone='Europe/Berlin', forecast_days=4, current='temperature_2m,weather_code,apparent_temperature,wind_speed_10m', hourly='temperature_2m,precipitation_probability', daily='temperature_2m_min,temperature_2m_max,sunrise,sunset')
+          url = 'https://api.open-meteo.com/v1/forecast?' + urllib.parse.urlencode(params)
+          with urllib.request.urlopen(url, timeout=30) as response:
+              data = json.load(response)
+          assert all(k in data for k in ('current','hourly','daily'))
+          data['fetched_ms'] = int(time.time()*1000)
+          with open('site/weather.json','w') as f:
+              json.dump(data,f)
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment
