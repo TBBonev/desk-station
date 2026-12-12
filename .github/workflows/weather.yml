@@ -1,31 +1,15 @@
-name: Update weather
+name: Fetch weather
 on:
-  workflow_dispatch:
-  schedule:
-    - cron: '13,43 * * * *'
-  push:
-    branches: [main]
-    paths: ['index.html', '.github/workflows/weather.yml']
+  workflow_call:
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency:
-  group: pages
-  cancel-in-progress: false
 jobs:
-  deploy:
+  weather:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
       - name: Fetch Munich weather
         run: |
           mkdir -p site
-          cp index.html site/
           python3 - <<'PY'
           import json, time, urllib.request, urllib.parse
           params = dict(latitude=48.137, longitude=11.575, timezone='Europe/Berlin', forecast_days=4, current='temperature_2m,weather_code,apparent_temperature,wind_speed_10m', hourly='temperature_2m,precipitation_probability', daily='temperature_2m_min,temperature_2m_max,sunrise,sunset')
@@ -37,44 +21,8 @@ jobs:
           with open('site/weather.json','w') as f:
               json.dump(data,f)
           PY
-      - name: Restore album covers
-        uses: actions/cache@v4
+      - uses: actions/upload-artifact@v4
         with:
-          path: cover-cache
-          key: discovery-covers-v1-${{ github.run_id }}
-          restore-keys: discovery-covers-v1-
-      - name: Fetch album covers
-        run: |
-          python3 - <<'PY'
-          import json, pathlib, urllib.request, urllib.parse, re, time, shutil, unicodedata
-          albums = [('Come From Heaven','Alpha'),('Mezzanine','Massive Attack'),('The Mirror Conspiracy','Thievery Corporation'),('Maxinquaye','Tricky'),('Sub Rosa','Void Vision'),('Now Wait For Last Year','Caroline K'),('Breathless','Mushy'),('Point Pleasant','Brock Berrigan'),('The Richest Man in Babylon','Thievery Corporation'),('Protection','Massive Attack'),('Moon Safari','Air'),('Endtroducing','DJ Shadow')]
-          cache = pathlib.Path('cover-cache'); cache.mkdir(exist_ok=True)
-          out = pathlib.Path('site/covers'); out.mkdir(exist_ok=True)
-          def norm(s): return ''.join(c for c in unicodedata.normalize('NFKD',s).lower() if c.isalnum())
-          def fetch(url):
-              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'DeskStation/3.5.1'}),timeout=15) as r: return r.read()
-          result = {}
-          for i,(title,artist) in enumerate(albums):
-              p = cache / (str(i)+'.jpg')
-              try:
-                  if not p.exists():
-                      q = urllib.parse.urlencode({'term':artist+' '+title,'entity':'album','limit':25,'country':'US'})
-                      items = json.loads(fetch('https://itunes.apple.com/search?'+q))['results']
-                      matches = [a for a in items if norm(a.get('artistName',''))==norm(artist) and norm(a.get('collectionName','')).startswith(norm(title)) and a.get('artworkUrl100')]
-                      if not matches: continue
-                      url = matches[0]['artworkUrl100'].replace('100x100bb','500x500bb')
-                      data = fetch(url)
-                      if not data.startswith(b'\xff\xd8'): continue
-                      p.write_bytes(data)
-                      time.sleep(1)
-                  shutil.copyfile(p,out/p.name)
-                  result[str(i)] = {'image':'covers/'+p.name}
-              except Exception as e: print('Cover unavailable:',title,type(e).__name__)
-          pathlib.Path('site/covers.json').write_text(json.dumps(result))
-          print('Available covers:',len(result),'/',len(albums))
-          PY
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-      - uses: actions/deploy-pages@v4
-        id: deployment
+          name: weather-data
+          path: site/weather.json
+          retention-days: 1

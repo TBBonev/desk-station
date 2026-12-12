@@ -1,0 +1,46 @@
+name: Deploy Desk Station
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13,43 * * * *'
+    - cron: '23 4 * * *'
+  push:
+    branches: [main]
+    paths: ['index.html', 'covers/**', '.github/workflows/**']
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  weather:
+    uses: ./.github/workflows/weather.yml
+  artwork:
+    uses: ./.github/workflows/artwork.yml
+    with:
+      refresh: ${{ github.event_name != 'schedule' || github.event.schedule == '23 4 * * *' }}
+  deploy:
+    needs: [weather, artwork]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - run: mkdir -p site && cp index.html site/
+      - uses: actions/download-artifact@v4
+        with:
+          name: weather-data
+          path: site
+      - uses: actions/download-artifact@v4
+        with:
+          name: artwork-data
+          path: site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment

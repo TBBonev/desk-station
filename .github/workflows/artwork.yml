@@ -1,0 +1,87 @@
+name: Prepare artwork
+on:
+  workflow_call:
+    inputs:
+      refresh:
+        type: boolean
+        required: true
+permissions:
+  contents: read
+jobs:
+  artwork:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: cover-cache
+          key: discovery-covers-v2-${{ github.run_id }}
+          restore-keys: discovery-covers-v2-
+      - name: Fetch album covers
+        env:
+          REFRESH_COVERS: ${{ inputs.refresh }}
+        run: |
+          python3 - <<'PY'
+          import os, json, pathlib, urllib.request, urllib.parse, re, time, shutil, unicodedata
+          albums = [('Come From Heaven','Alpha'),('Mezzanine','Massive Attack'),('The Mirror Conspiracy','Thievery Corporation'),('Maxinquaye','Tricky'),('Sub Rosa','Void Vision'),('Now Wait For Last Year','Caroline K'),('Breathless','Mushy'),('Point Pleasant','Brock Berrigan'),('The Richest Man in Babylon','Thievery Corporation'),('Protection','Massive Attack'),('Moon Safari','Air'),('Endtroducing','DJ Shadow')]
+          cache = pathlib.Path('cover-cache'); cache.mkdir(exist_ok=True)
+          out = pathlib.Path('site/covers'); out.mkdir(exist_ok=True)
+          def norm(s): return ''.join(c for c in unicodedata.normalize('NFKD',s).lower() if c.isalnum())
+          def fetch(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'DeskStation/3.5.3 (https://github.com/tbbonev/desk-station)'}),timeout=15) as r: return r.read()
+          result = {}
+          for i,(title,artist) in enumerate(albums):
+              p = cache / (str(i)+'.jpg')
+              try:
+                  local = pathlib.Path('covers') / p.name
+                  if local.exists() and local.read_bytes().startswith(b'\xff\xd8'): shutil.copyfile(local,p)
+                  if not p.exists() and os.environ.get("REFRESH_COVERS") == "true":
+                      data = None
+                      for country in ('DE','US','GB'):
+                          try:
+                              q = urllib.parse.urlencode({'term':artist+' '+title,'entity':'album','limit':100,'country':country})
+                              items = json.loads(fetch('https://itunes.apple.com/search?'+q))['results']
+                              matches = [a for a in items if norm(a.get('artistName',''))==norm(artist) and norm(title) in norm(a.get('collectionName','')) and a.get('artworkUrl100')]
+                              matches.sort(key=lambda a: norm(a.get('collectionName',''))!=norm(title))
+                              for match in matches[:3]:
+                                  try:
+                                      candidate = fetch(match['artworkUrl100'].replace('100x100bb','500x500bb'))
+                                      if candidate.startswith(b'\xff\xd8'): data=candidate; break
+                                  except Exception: pass
+                              if data: break
+                          except Exception as e: print('iTunes:',country,title,type(e).__name__)
+                      if not data:
+                          try:
+                              q = urllib.parse.urlencode({'query':'releasegroup:"'+title+'" AND artist:"'+artist+'"','fmt':'json','limit':10})
+                              groups = json.loads(fetch('https://musicbrainz.org/ws/2/release-group/?'+q)).get('release-groups',[])
+                              for g in groups:
+                                  if norm(g.get('title',''))!=norm(title): continue
+                                  if not any(norm(c.get('artist',{}).get('name',''))==norm(artist) for c in g.get('artist-credit',[])): continue
+                                  try:
+                                      candidate=fetch('https://coverartarchive.org/release-group/'+g['id']+'/front-500')
+                                      if candidate.startswith(b'\xff\xd8'): data=candidate; break
+                                  except Exception: pass
+                              time.sleep(1)
+                          except Exception as e: print('MusicBrainz:',title,type(e).__name__)
+                      if not data:
+                          print('No matching cover:',title)
+                          continue
+                      p.write_bytes(data)
+                      time.sleep(1)
+                  if not p.exists(): continue
+                  shutil.copyfile(p,out/p.name)
+                  result[str(i)] = {'image':'covers/'+p.name}
+              except Exception as e: print('Cover unavailable:',title,type(e).__name__)
+          pathlib.Path('site/covers.json').write_text(json.dumps(result))
+          print('Available covers:',len(result),'/',len(albums))
+          PY
+      - uses: actions/cache/save@v4
+        if: inputs.refresh
+        with:
+          path: cover-cache
+          key: discovery-covers-v2-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artwork-data
+          path: site/
+          retention-days: 1
