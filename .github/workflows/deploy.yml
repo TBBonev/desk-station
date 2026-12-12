@@ -23,6 +23,7 @@ jobs:
       refresh: ${{ github.event_name != 'schedule' || github.event.schedule == '23 4 * * *' }}
   deploy:
     needs: [weather, artwork]
+    if: ${{ always() && !cancelled() && needs.weather.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -36,6 +37,8 @@ jobs:
           name: weather-data
           path: site
       - uses: actions/download-artifact@v4
+        if: ${{ needs.artwork.result == 'success' }}
+        continue-on-error: true
         with:
           name: artwork-data
           path: site
